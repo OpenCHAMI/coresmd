@@ -66,7 +66,7 @@ func (c Config) String() string {
 		cfgStr += fmt.Sprintf(" rule=%s", rule)
 	}
 	for _, boot := range c.ztpBoots {
-		cfgStr += fmt.Sprintf(" ztp_user_class=%s,%s", boot.userClass, boot.uri.Redacted())
+		cfgStr += fmt.Sprintf(" ztp_user_class=%s", boot.userClass)
 	}
 
 	return cfgStr
@@ -514,12 +514,15 @@ func Handler4(req, resp *dhcpv4.DHCPv4) (*dhcpv4.DHCPv4, bool) {
 	}).Info("DHCPv4 assignment")
 
 	// STEP 2: Send boot config
-	// UserClass accepts RFC 3004 lists and legacy unprefixed values such as iPXE.
+	// UserClass parses RFC 3004 first and falls back to legacy unprefixed values.
 	classes := req.UserClass()
 	if uri := globalConfig.ztpURI(classes); uri != nil {
 		// A complete URL must not be combined with an earlier TFTP server name.
 		resp.Options.Del(dhcpv4.OptionTFTPServerName)
 		resp.Options.Update(dhcpv4.OptBootFileName(uri.String()))
+		// The full response summary would include the provisioning URL.
+		log.Debug("selected DHCPv4 ZTP boot URL")
+		return resp, true
 	} else if !slices.Contains(classes, "iPXE") {
 		// BOOT STAGE 1: Send iPXE bootloader over TFTP
 		resp, _ = ipxe.ServeIPXEBootloader(log, req, resp)

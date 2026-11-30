@@ -85,7 +85,14 @@ func main() {
 		log.Infof("Disabling logging to stdout/stderr")
 		logger.WithNoStdOutErr(log)
 	}
+	// CoreDHCP logs raw plugin arguments at info level while reading the YAML.
+	// Preserve warnings and errors without logging provisioning URLs.
+	level := log.Logger.GetLevel()
+	if level > logrus.WarnLevel {
+		log.Logger.SetLevel(logrus.WarnLevel)
+	}
 	config, err := config.Load(*flagConfig)
+	log.Logger.SetLevel(level)
 	if err != nil {
 		log.Fatalf("Failed to load configuration: %v", err)
 	}

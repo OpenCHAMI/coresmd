@@ -128,9 +128,11 @@ server4:
         ztp_user_class=NVOS-ZTP,https://ztp.example.test/ztp.json
 ```
 
-The class matches a complete, case-sensitive DHCP option 77 user class. Both
-RFC 3004 lists of length-prefixed classes and legacy unprefixed strings are
-accepted. This allows an NVOS client identifying as `NVOS-ZTP` to receive its
+The class matches a complete, case-sensitive DHCP option 77 user class.
+CoreSMD parses the option as an RFC 3004 list of length-prefixed classes first.
+It uses the entire option as a legacy unprefixed class when that parsing fails.
+If legacy bytes also form a valid RFC 3004 list, only the decoded classes can
+match. This allows an NVOS client identifying as `NVOS-ZTP` to receive its
 ZTP URL while other clients retain their usual iPXE behavior. There is no
 universal DHCP flag identifying every ZTP-capable device.
 
@@ -149,7 +151,8 @@ name with the complete URL. Unrecognized MAC addresses still pass to later
 plugins; this mapping does not allocate fallback addresses.
 
 Option 77 is supplied by the client and is a selector, not authentication.
-Configure access to provisioning content separately. This feature applies to
+Configure access to provisioning content separately and use URLs without
+credentials because the URL is sent in DHCP. This feature applies to
 DHCPv4 only; DHCPv6 boot selection is unchanged.
 
 This SMD-backed path does not require a separate `nbp` plugin. The CoreDHCP

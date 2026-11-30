@@ -30,7 +30,7 @@ func (c *Config) addZTPMapping(value string) error {
 	}
 	u, err := url.Parse(rawURL)
 	if err != nil {
-		return fmt.Errorf("invalid URL: %w", err)
+		return fmt.Errorf("invalid URL")
 	}
 	if !u.IsAbs() || u.Hostname() == "" {
 		return fmt.Errorf("URL must be absolute and include a host")

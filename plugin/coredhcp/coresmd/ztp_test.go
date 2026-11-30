@@ -45,8 +45,10 @@ func TestParseConfigZTP(t *testing.T) {
 			}
 			if !tt.wantErr {
 				for _, arg := range tt.args {
-					if !strings.Contains(cfg.String(), arg) {
-						t.Errorf("Config.String() missing %q", arg)
+					class, wantURL, _ := strings.Cut(strings.TrimPrefix(arg, "ztp_user_class="), ",")
+					uri := cfg.ztpURI([]string{class})
+					if uri == nil || uri.String() != wantURL {
+						t.Errorf("ZTP URL for %q = %v, want %s", class, uri, wantURL)
 					}
 				}
 			}
@@ -54,13 +56,18 @@ func TestParseConfigZTP(t *testing.T) {
 	}
 }
 
-func TestConfigStringZTPRedactsPassword(t *testing.T) {
-	cfg, errs := parseConfig("ztp_user_class=NVOS-ZTP,scp://ztp:secret-password@ztp.example.test/ztp.json")
+func TestZTPConfigDiagnosticsOmitURL(t *testing.T) {
+	const sensitiveURL = "scp://ztp:secret-password@ztp.example.test/ztp.json?token=secret-token"
+	cfg, errs := parseConfig("ztp_user_class=NVOS-ZTP," + sensitiveURL)
 	if len(errs) != 0 {
 		t.Fatal(errs)
 	}
-	if strings.Contains(cfg.String(), "secret-password") {
-		t.Fatal("Config.String exposes the provisioning URL password")
+	if got := cfg.String(); !strings.Contains(got, "ztp_user_class=NVOS-ZTP") || strings.Contains(got, "ztp.example.test") {
+		t.Fatal("Config.String should report the class and omit the URL")
+	}
+	_, errs = parseConfig("ztp_user_class=NVOS-ZTP," + strings.Replace(sensitiveURL, ".json", "%zz.json", 1))
+	if len(errs) != 1 || strings.Contains(errs[0].Error(), "secret-token") {
+		t.Fatal("invalid ZTP URLs should produce a diagnostic without URL contents")
 	}
 }
 
@@ -71,6 +78,8 @@ func TestHandler4ZTPBootSelection(t *testing.T) {
 	const mac = "02:00:00:00:00:01"
 	const address = "192.0.2.10"
 	const ipxeURL = "https://boot.example.test/bootscript?mac=" + mac
+	rfcClass := strings.Repeat("a", int('!'))
+	ambiguousRawClass := "!" + rfcClass
 	for _, tt := range []struct {
 		name     string
 		class    []byte
@@ -82,6 +91,7 @@ func TestHandler4ZTPBootSelection(t *testing.T) {
 	}{
 		{"NVOS raw", []byte("NVOS-ZTP"), true, false, false, testZTPURL, true},
 		{"NVOS RFC3004", dhcpv4.Strings{"NVOS-ZTP"}.ToBytes(), true, false, false, testZTPURL, true},
+		{"RFC3004 takes precedence over ambiguous raw class", []byte(ambiguousRawClass), true, false, false, "https://ztp.example.test/rfc", true},
 		{"multiple classes", dhcpv4.Strings{"other", "NVOS-ZTP"}.ToBytes(), true, false, false, testZTPURL, true},
 		{"first configured mapping wins", dhcpv4.Strings{"OTHER-ZTP", "NVOS-ZTP"}.ToBytes(), true, false, false, testZTPURL, true},
 		{"other mapped class", dhcpv4.Strings{"OTHER-ZTP"}.ToBytes(), true, false, false, "https://ztp.example.test/other", true},
@@ -100,6 +110,7 @@ func TestHandler4ZTPBootSelection(t *testing.T) {
 			args := []string{"svc_base_uri=https://smd.example.test", "ipxe_uri=https://boot.example.test/bootscript", "lease_time=1h", "domain=example.test", "rule=hostname:test-host,routers:192.0.2.1,cidr:24"}
 			if tt.mapping {
 				args = append(args, "ztp_user_class=NVOS-ZTP,"+testZTPURL, "ztp_user_class=OTHER-ZTP,https://ztp.example.test/other")
+				args = append(args, "ztp_user_class="+ambiguousRawClass+",https://ztp.example.test/raw", "ztp_user_class="+rfcClass+",https://ztp.example.test/rfc")
 			}
 			if tt.ignore {
 				args = append([]string{"rule=ignore:true"}, args...)
@@ -112,12 +123,16 @@ func TestHandler4ZTPBootSelection(t *testing.T) {
 				t.Fatal(errs)
 			}
 			globalConfig = cfg
+			component := smdclient.Component{ID: "x0c0s0b0n0", Type: "Node", NID: 1}
+			if tt.wantZTP {
+				component = smdclient.Component{ID: "x4900c0r1b0n0", Type: "Router"}
+			}
 			smdCache = &cache.Cache{
 				EthernetInterfaces: map[string]smdclient.EthernetInterface{},
-				Components:         map[string]smdclient.Component{"x0c0s0b0n0": {ID: "x0c0s0b0n0", Type: "Node", NID: 1}},
+				Components:         map[string]smdclient.Component{component.ID: component},
 			}
 			if !tt.unknown {
-				smdCache.EthernetInterfaces[mac] = smdclient.EthernetInterface{MACAddress: mac, ComponentID: "x0c0s0b0n0", IPAddresses: []smdclient.IPAddress{{IPAddress: address}}}
+				smdCache.EthernetInterfaces[mac] = smdclient.EthernetInterface{MACAddress: mac, ComponentID: component.ID, IPAddresses: []smdclient.IPAddress{{IPAddress: address}}}
 			}
 			for _, message := range []struct {
 				name              string
