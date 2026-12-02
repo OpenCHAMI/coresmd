@@ -53,3 +53,16 @@ func TestServeIPXEBootloader_Table(t *testing.T) {
 		})
 	}
 }
+
+func TestServeIPXEBootloaderWithOverride(t *testing.T) {
+	req := &dhcpv4.DHCPv4{ClientHWAddr: net.HardwareAddr{0, 1, 2, 3, 4, 5}, Options: dhcpv4.Options{}}
+	resp := &dhcpv4.DHCPv4{Options: dhcpv4.Options{}}
+
+	got, handled := ServeIPXEBootloaderWithOverride(nil, req, resp, "snponly-x86_64.efi")
+	if !handled {
+		t.Fatal("ServeIPXEBootloaderWithOverride() did not handle request")
+	}
+	if bootfile := string(got.Options.Get(dhcpv4.OptionBootfileName)); bootfile != "snponly-x86_64.efi" {
+		t.Fatalf("bootfile=%q, want %q", bootfile, "snponly-x86_64.efi")
+	}
+}
