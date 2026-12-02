@@ -7,11 +7,17 @@ package ipxe
 
 import (
 	"encoding/binary"
+	"strings"
 
 	"github.com/insomniacslk/dhcp/dhcpv4"
 	"github.com/insomniacslk/dhcp/iana"
 	"github.com/sirupsen/logrus"
 )
+
+// IsBootloaderFilename reports whether name is a single TFTP-root filename.
+func IsBootloaderFilename(name string) bool {
+	return name != "" && name != "." && name != ".." && !strings.ContainsAny(name, `/\\`)
+}
 
 func ServeIPXEBootloader(l *logrus.Entry, req, resp *dhcpv4.DHCPv4) (*dhcpv4.DHCPv4, bool) {
 	return ServeIPXEBootloaderWithOverride(l, req, resp, "")
