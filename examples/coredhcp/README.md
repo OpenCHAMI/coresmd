@@ -84,7 +84,7 @@ The **coresmd** plugin supports both DHCPv4 (via `server4`) and DHCPv6 (via `ser
   TFTP URI such as `tftp://[fd00:100::254]:69` when DHCPv6 firmware must load
   iPXE. CoreSMD returns the matching architecture-specific binary in option 59.
   Without `tftp_uri`, an already-running iPXE client still receives its per-node
-  `ipxe_uri` boot-script URL; firmware receives no bootstrap URL.
+  `ipxe_uri` boot-script URL, while firmware receives no bootstrap URL.
 - **Troubleshooting firmware**: Set optional `ipxe_bootloader` to a filename in
   `tftp_dir` (for example, `snponly-x86_64.efi`) to override architecture-based
   firmware bootstrap selection. The override applies to DHCPv4 and DHCPv6
@@ -154,7 +154,7 @@ universal DHCP flag identifying every ZTP-capable device.
 Repeat the mapping for other client classes. If several classes match, the
 first mapping in configuration order wins. Duplicate configured classes are
 rejected. The class must be 1-255 printable ASCII bytes without whitespace or
-commas; the URL must be absolute and include a host. Commas and equals signs
+commas. The URL must be absolute and include a host. Commas and equals signs
 inside the URL are preserved. The configured URL is sent unchanged, without
 the MAC query parameter added to iPXE boot scripts.
 
@@ -163,12 +163,12 @@ hostname, router, netmask and ignore rules run before boot selection. Both
 OFFER and ACK responses include the selected URL. A matching ZTP response
 removes any earlier option 66 to prevent clients from combining a TFTP server
 name with the complete URL. Unrecognized MAC addresses still pass to later
-plugins; this mapping does not allocate fallback addresses.
+plugins. This mapping does not allocate fallback addresses.
 
 Option 77 is supplied by the client and is a selector, not authentication.
 Configure access to provisioning content separately and use URLs without
 credentials because the URL is sent in DHCP. This feature applies to
-DHCPv4 only; DHCPv6 boot selection is unchanged.
+DHCPv4 only. DHCPv6 boot selection is unchanged.
 
 This SMD-backed path does not require a separate `nbp` plugin. The CoreDHCP
 `nbp ... continue` enhancement addresses composition with other allocators

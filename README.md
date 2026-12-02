@@ -208,7 +208,7 @@ make lint reuse mod test
 ```
 
 The `lint` target requires `golangci-lint`, `reuse` requires the REUSE CLI, and
-building requires `coredhcp-generator`. The `mod` target tidies Go module files;
+building requires `coredhcp-generator`. The `mod` target tidies Go module files.
 review and commit any resulting changes to `go.mod` or `go.sum`.
 
 ### Build Container with Make

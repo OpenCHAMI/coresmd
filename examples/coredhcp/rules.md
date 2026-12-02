@@ -226,7 +226,7 @@ Mutually exclusive with `id_set`.
 
 Match a set of component IDs.
 
-**NOTE:** `id_set` is reserved; rules using it will fail to parse until the
+**NOTE:** `id_set` is reserved. Rules using it will fail to parse until the
 ID-set matcher is implemented.
 
 Mutually exclusive with `id`.
@@ -523,7 +523,7 @@ Use the `routers:` action to set per-node default gateways. This applies to DHCP
     rule=type:Node,subnet:172.16.1.0/24,hostname:nid{04d},routers:172.16.1.1|172.16.1.2
 ```
 
-The hostname is still assigned from the hostname pattern; the `routers` list is written
+The hostname is still assigned from the hostname pattern. The `routers` list is written
 to DHCP option 3 for matching DHCPv4 clients.
 
 | IP (assigned) | Type | NID | Hostname | Routers (option 3) |
@@ -597,7 +597,7 @@ Use `domain_append:none` to suppress suffixing.
     rule=name:mgmt,type:Node,subnet:172.16.0.0/24,hostname:nid{04d},domain:mgmt.local
 ```
 
-Two rules match nodes in `172.16.0.0/24`. The first sets the baseline hostname;
+Two rules match nodes in `172.16.0.0/24`. The first sets the baseline hostname.
 the second overrides the domain for that subnet.
 
 | IP (assigned) | Type | NID | Hostname |
@@ -671,7 +671,7 @@ In this configuration:
 - `type:` is optional, but if present must include at least one type.
 - Only the first assigned IP is used for subnet matching.
 - `domain_append:none` suppresses all domain suffixing.
-- `id_set` is reserved; rules using it will fail to parse until implemented.
+- `id_set` is reserved. Rules using it will fail to parse until implemented.
 
 If you do not want the built-in fallback (`unknown-{04d}`) to apply, provide a
 final "catch-all" rule that matches your desired behavior, e.g.:
