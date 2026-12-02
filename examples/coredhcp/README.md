@@ -80,7 +80,15 @@ The **coresmd** plugin supports both DHCPv4 (via `server4`) and DHCPv6 (via `ser
 
 - **IPv6 Address Assignment**: The plugin will automatically select IPv6 addresses from the `IPAddresses` field in SMD's EthernetInterfaces. If both IPv4 and IPv6 addresses are present, DHCPv4 will use IPv4 addresses and DHCPv6 will use IPv6 addresses.
 - **FQDN Support**: DHCPv6 uses the FQDN option to set hostnames, following RFC 4704.
-- **Boot Configuration**: DHCPv6 supports boot file URL options for network booting with iPXE.
+- **Boot Configuration**: `tftp_uri` is optional. Configure an absolute reachable
+  TFTP URI such as `tftp://[fd00:100::254]:69` when DHCPv6 firmware must load
+  iPXE. CoreSMD returns the matching architecture-specific binary in option 59.
+  Without `tftp_uri`, an already-running iPXE client still receives its per-node
+  `ipxe_uri` boot-script URL; firmware receives no bootstrap URL.
+- **Troubleshooting firmware**: Set optional `ipxe_bootloader` to a filename in
+  `tftp_dir` (for example, `snponly-x86_64.efi`) to override architecture-based
+  firmware bootstrap selection. The override applies to DHCPv4 and DHCPv6
+  firmware clients, but not to the iPXE boot-script stage.
 - **Lease Times**: DHCPv6 uses IANA (Identity Association for Non-temporary Addresses) with T1 and T2 timers calculated from the configured lease time.
 
 ### Example DHCPv6 Configuration
@@ -96,6 +104,8 @@ plugins:
   - coresmd: |
       svc_base_uri=https://smd.openchami.cluster
       ipxe_uri=http://[fd00:100::254]:8081/bootscript
+      # ipxe_bootloader=snponly-x86_64.efi
+      tftp_uri=tftp://[fd00:100::254]:69
       ca_cert=/root_ca/root_ca.crt
       cache_valid=30s
       lease_time=1h

@@ -62,6 +62,10 @@ server6:
     - coresmd: |
         svc_base_uri=http://smd.cluster.local
         ipxe_uri=http://[fd00::1]:8081/bootscript
+        /* OPTIONAL: override architecture selection with a TFTP-root filename */
+        /* ipxe_bootloader=snponly-x86_64.efi */
+        # Needed only to bootstrap firmware into iPXE. Use a reachable IPv6 TFTP URI.
+        tftp_uri=tftp://[fd00::1]:69
         cache_valid=30s
         lease_time=24h
         /* Rules (see examples/coredhcp/hostnames.md) */
