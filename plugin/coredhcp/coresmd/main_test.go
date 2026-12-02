@@ -6,39 +6,50 @@
 package coresmd
 
 import (
+	"net"
 	"net/url"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/insomniacslk/dhcp/dhcpv4"
+	"github.com/insomniacslk/dhcp/dhcpv6"
+	"github.com/insomniacslk/dhcp/iana"
+
 	"github.com/openchami/coresmd/internal/cache"
 	"github.com/openchami/coresmd/internal/rule"
+	"github.com/openchami/coresmd/internal/smdclient"
 	"github.com/openchami/coresmd/internal/tftp"
 )
 
 func TestConfigString_IncludesKeyFields(t *testing.T) {
 	svc, _ := url.Parse("https://svc.example.test")
 	ipxe, _ := url.Parse("https://ipxe.example.test")
+	tftpURI, _ := url.Parse("tftp://[fd00::1]:69")
 	cacheDur := 10 * time.Second
 	leaseDur := 5 * time.Minute
 
 	cfg := Config{
-		svcBaseURI: svc,
-		ipxeURI:    ipxe,
-		caCert:     "/etc/ssl/ca.pem",
-		cacheValid: &cacheDur,
-		leaseTime:  &leaseDur,
-		singlePort: true,
-		tftpDir:    "/tftp",
-		tftpPort:   1069,
-		domain:     "example.test",
-		ruleLog:    "debug",
+		svcBaseURI:     svc,
+		ipxeURI:        ipxe,
+		ipxeBootloader: "snponly-x86_64.efi",
+		tftpURI:        tftpURI,
+		caCert:         "/etc/ssl/ca.pem",
+		cacheValid:     &cacheDur,
+		leaseTime:      &leaseDur,
+		singlePort:     true,
+		tftpDir:        "/tftp",
+		tftpPort:       1069,
+		domain:         "example.test",
+		ruleLog:        "debug",
 	}
 
 	s := cfg.String()
 	wantSubstrings := []string{
 		"svc_base_uri=" + svc.String(),
 		"ipxe_uri=" + ipxe.String(),
+		"ipxe_bootloader=snponly-x86_64.efi",
+		"tftp_uri=" + tftpURI.String(),
 		"ca_cert=/etc/ssl/ca.pem",
 		"cache_valid=" + cacheDur.String(),
 		"lease_time=" + leaseDur.String(),
@@ -52,6 +63,43 @@ func TestConfigString_IncludesKeyFields(t *testing.T) {
 		if !strings.Contains(s, sub) {
 			t.Fatalf("Config.String() missing %q in %q", sub, s)
 		}
+	}
+}
+
+func TestConfigValidateTFTPURI(t *testing.T) {
+	tests := []struct {
+		name string
+		uri  string
+		want string
+	}{
+		{name: "missing"},
+		{name: "wrong_scheme", uri: "http://[fd00::1]:69", want: "must be an absolute tftp URI"},
+		{name: "missing_host", uri: "tftp:/ipxe", want: "must be an absolute tftp URI"},
+		{name: "query", uri: "tftp://[fd00::1]:69?file=ipxe.efi", want: "must not include a query"},
+		{name: "valid", uri: "tftp://[fd00::1]:69/ipxe", want: ""},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := Config{}
+			if tt.uri != "" {
+				var err error
+				cfg.tftpURI, err = url.Parse(tt.uri)
+				if err != nil {
+					t.Fatalf("url.Parse(%q): %v", tt.uri, err)
+				}
+			}
+			errs := cfg.validateTFTPURI()
+			if tt.want == "" {
+				if len(errs) != 0 {
+					t.Fatalf("validateTFTPURI() errors=%v", errs)
+				}
+				return
+			}
+			if len(errs) != 1 || !strings.Contains(errs[0].Error(), tt.want) {
+				t.Fatalf("validateTFTPURI() errors=%v, want %q", errs, tt.want)
+			}
+		})
 	}
 }
 
@@ -126,6 +174,62 @@ func TestParseConfig_IPXEURI(t *testing.T) {
 	}
 }
 
+func TestParseConfig_TFTPURI(t *testing.T) {
+	cfg, errs := parseConfig(
+		"svc_base_uri=https://svc.example.test",
+		"ipxe_uri=https://ipxe.example.test/bootscript",
+		"tftp_uri=tftp://[fd00::1]:69/ipxe",
+	)
+	if len(errs) != 0 {
+		t.Fatalf("parseConfig() unexpected errors: %v", errs)
+	}
+	if cfg.tftpURI == nil {
+		t.Fatal("tftpURI is nil")
+	}
+	if got, want := cfg.tftpURI.String(), "tftp://[fd00::1]:69/ipxe"; got != want {
+		t.Fatalf("tftpURI=%q, want %q", got, want)
+	}
+}
+
+func TestParseConfig_IPXEBootloader(t *testing.T) {
+	cfg, errs := parseConfig(
+		"svc_base_uri=https://svc.example.test",
+		"ipxe_uri=https://ipxe.example.test/bootscript",
+		"ipxe_bootloader=snponly-x86_64.efi",
+	)
+	if len(errs) != 0 {
+		t.Fatalf("parseConfig() unexpected errors: %v", errs)
+	}
+	if got, want := cfg.ipxeBootloader, "snponly-x86_64.efi"; got != want {
+		t.Fatalf("ipxeBootloader=%q, want %q", got, want)
+	}
+}
+
+func TestConfigValidate_IPXEBootloader(t *testing.T) {
+	svc, _ := url.Parse("https://svc.example.test")
+	ipxeURI, _ := url.Parse("https://ipxe.example.test/bootscript")
+	tests := []struct {
+		name       string
+		bootloader string
+		wantErr    bool
+	}{
+		{name: "empty uses architecture default"},
+		{name: "snp only override", bootloader: "snponly-x86_64.efi"},
+		{name: "path is rejected", bootloader: "ipxe/snponly-x86_64.efi", wantErr: true},
+		{name: "parent path is rejected", bootloader: "../snponly-x86_64.efi", wantErr: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := Config{svcBaseURI: svc, ipxeURI: ipxeURI, ipxeBootloader: tt.bootloader}
+			_, errs := cfg.validate()
+			if (len(errs) > 0) != tt.wantErr {
+				t.Fatalf("validate() errors=%v, wantErr=%v", errs, tt.wantErr)
+			}
+		})
+	}
+}
+
 func TestParseConfig_LegacyIPXEBaseURIRejected(t *testing.T) {
 	_, errs := parseConfig(
 		"svc_base_uri=https://svc.example.test",
@@ -165,6 +269,216 @@ func TestBootScriptURI_UsesConfiguredFullPath(t *testing.T) {
 			}
 			if got := ipxeURI.String(); got != tt.uri {
 				t.Fatalf("bootScriptURIForMAC() mutated input URI to %q, want %q", got, tt.uri)
+			}
+		})
+	}
+}
+
+func TestTFTPBootloaderURI_UsesConfiguredBasePath(t *testing.T) {
+	base, err := url.Parse("tftp://[fd00::1]:1069/ipxe")
+	if err != nil {
+		t.Fatalf("url.Parse(): %v", err)
+	}
+	if got, want := tftpBootloaderURI(base, "ipxe-x86_64.efi"), "tftp://[fd00::1]:1069/ipxe/ipxe-x86_64.efi"; got != want {
+		t.Fatalf("tftpBootloaderURI()=%q, want %q", got, want)
+	}
+}
+
+func TestHandler4RuleBootloaderOverride(t *testing.T) {
+	oldConfig, oldCache := globalConfig, smdCache
+	t.Cleanup(func() {
+		globalConfig, smdCache = oldConfig, oldCache
+	})
+
+	const mac = "02:00:00:00:00:01"
+	for _, tt := range []struct {
+		name       string
+		global     string
+		ruleConfig string
+		want       string
+	}{
+		{"global fallback", "snponly-x86_64.efi", "", "snponly-x86_64.efi"},
+		{"rule overrides global", "snponly-x86_64.efi", "rule=type:Node,ipxe_bootloader:ipxe-i386.efi", "ipxe-i386.efi"},
+		{"rule none restores architecture default", "snponly-x86_64.efi", "rule=type:Node,ipxe_bootloader:none", "ipxe-x86_64.efi"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			args := []string{
+				"svc_base_uri=https://smd.example.test",
+				"ipxe_uri=https://boot.example.test/bootscript",
+				"ipxe_bootloader=" + tt.global,
+				"lease_time=1h",
+			}
+			if tt.ruleConfig != "" {
+				args = append(args, tt.ruleConfig)
+			}
+			cfg, errs := parseConfig(args...)
+			if len(errs) != 0 {
+				t.Fatal(errs)
+			}
+			if _, errs := cfg.validate(); len(errs) != 0 {
+				t.Fatal(errs)
+			}
+			globalConfig = cfg
+			smdCache = &cache.Cache{
+				EthernetInterfaces: map[string]smdclient.EthernetInterface{mac: {MACAddress: mac, ComponentID: "x0c0s0b0n0", IPAddresses: []smdclient.IPAddress{{IPAddress: "192.0.2.10"}}}},
+				Components:         map[string]smdclient.Component{"x0c0s0b0n0": {ID: "x0c0s0b0n0", Type: "Node"}},
+			}
+			hw, err := net.ParseMAC(mac)
+			if err != nil {
+				t.Fatal(err)
+			}
+			req, err := dhcpv4.New(dhcpv4.WithHwAddr(hw), dhcpv4.WithMessageType(dhcpv4.MessageTypeDiscover))
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.UpdateOption(dhcpv4.OptClientArch(iana.EFI_X86_64))
+			resp, err := dhcpv4.NewReplyFromRequest(req, dhcpv4.WithMessageType(dhcpv4.MessageTypeOffer))
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, ok := Handler4(req, resp)
+			if !ok || got == nil {
+				t.Fatal("Handler4() did not handle request")
+			}
+			if bootfile := string(got.Options.Get(dhcpv4.OptionBootfileName)); bootfile != tt.want {
+				t.Fatalf("bootfile=%q, want %q", bootfile, tt.want)
+			}
+		})
+	}
+}
+
+func TestHandler6BootFileURLStages(t *testing.T) {
+	oldConfig, oldCache := globalConfig, smdCache
+	t.Cleanup(func() {
+		globalConfig = oldConfig
+		smdCache = oldCache
+	})
+
+	mac := net.HardwareAddr{0, 1, 2, 3, 4, 5}
+	tftpURI, err := url.Parse("tftp://[fd00::254]:69")
+	if err != nil {
+		t.Fatalf("url.Parse(tftp URI): %v", err)
+	}
+	ipxeURI, err := url.Parse("http://[fd00::254]:8081/bootscript")
+	if err != nil {
+		t.Fatalf("url.Parse(iPXE URI): %v", err)
+	}
+	leaseTime := time.Hour
+	globalConfig = Config{tftpURI: tftpURI, ipxeURI: ipxeURI, leaseTime: &leaseTime}
+	smdCache = &cache.Cache{
+		EthernetInterfaces: map[string]smdclient.EthernetInterface{
+			mac.String(): {
+				MACAddress:  mac.String(),
+				ComponentID: "x0c0s0b0n0",
+				IPAddresses: []smdclient.IPAddress{{IPAddress: "fd00::10"}},
+			},
+		},
+		Components: map[string]smdclient.Component{
+			"x0c0s0b0n0": {ID: "x0c0s0b0n0", NID: 0, Type: "Node"},
+		},
+	}
+
+	newRequest := func(modifiers ...dhcpv6.Modifier) *dhcpv6.Message {
+		req, err := dhcpv6.NewMessage(append([]dhcpv6.Modifier{
+			dhcpv6.WithClientID(&dhcpv6.DUIDLL{HWType: iana.HWTypeEthernet, LinkLayerAddr: mac}),
+			dhcpv6.WithIAID([4]byte{1, 2, 3, 4}),
+		}, modifiers...)...)
+		if err != nil {
+			t.Fatalf("dhcpv6.NewMessage(): %v", err)
+		}
+		return req
+	}
+	newResponse := func() *dhcpv6.Message {
+		resp, err := dhcpv6.NewMessage()
+		if err != nil {
+			t.Fatalf("dhcpv6.NewMessage(): %v", err)
+		}
+		return resp
+	}
+	parseRule := func(input string) rule.Rule {
+		r, err := rule.ParseRule(input)
+		if err != nil {
+			t.Fatalf("rule.ParseRule(%q): %v", input, err)
+		}
+		return r
+	}
+
+	tests := []struct {
+		name        string
+		req         *dhcpv6.Message
+		bootloader  string
+		rules       []rule.Rule
+		withoutTFTP bool
+		want        string
+	}{
+		{
+			name: "firmware gets configured architecture bootloader",
+			req:  newRequest(dhcpv6.WithArchType(iana.EFI_X86_64)),
+			want: "tftp://[fd00::254]:69/ipxe-x86_64.efi",
+		},
+		{
+			name: "ipxe gets per-node boot script",
+			req:  newRequest(dhcpv6.WithArchType(iana.EFI_X86_64), dhcpv6.WithUserClass([]byte("iPXE"))),
+			want: "http://[fd00::254]:8081/bootscript?mac=00:01:02:03:04:05",
+		},
+		{
+			name: "unsupported architecture omits boot URL",
+			req:  newRequest(dhcpv6.WithArchType(iana.Arch(999))),
+			want: "",
+		},
+		{
+			name:       "configured override does not require architecture",
+			req:        newRequest(),
+			bootloader: "snponly-x86_64.efi",
+			want:       "tftp://[fd00::254]:69/snponly-x86_64.efi",
+		},
+		{
+			name:       "rule override beats global setting",
+			req:        newRequest(),
+			bootloader: "ipxe-x86_64.efi",
+			rules:      []rule.Rule{parseRule("type:Node,ipxe_bootloader:snponly-x86_64.efi")},
+			want:       "tftp://[fd00::254]:69/snponly-x86_64.efi",
+		},
+		{
+			name:       "rule none restores architecture default",
+			req:        newRequest(dhcpv6.WithArchType(iana.EFI_X86_64)),
+			bootloader: "snponly-x86_64.efi",
+			rules:      []rule.Rule{parseRule("type:Node,ipxe_bootloader:none")},
+			want:       "tftp://[fd00::254]:69/ipxe-x86_64.efi",
+		},
+		{
+			name:        "firmware without tftp URI omits bootstrap URL",
+			req:         newRequest(dhcpv6.WithArchType(iana.EFI_X86_64)),
+			withoutTFTP: true,
+			want:        "",
+		},
+		{
+			name:        "ipxe without tftp URI gets boot script",
+			req:         newRequest(dhcpv6.WithUserClass([]byte("iPXE"))),
+			withoutTFTP: true,
+			want:        "http://[fd00::254]:8081/bootscript?mac=00:01:02:03:04:05",
+		},
+	}
+
+	baseConfig := globalConfig
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			globalConfig = baseConfig
+			globalConfig.ipxeBootloader = tt.bootloader
+			globalConfig.rules = tt.rules
+			if tt.withoutTFTP {
+				globalConfig.tftpURI = nil
+			}
+			got, ok := Handler6(tt.req, newResponse())
+			if !ok {
+				t.Fatal("Handler6() did not handle request")
+			}
+			msg, ok := got.(*dhcpv6.Message)
+			if !ok {
+				t.Fatalf("Handler6() response type=%T, want *dhcpv6.Message", got)
+			}
+			if bootURL := msg.Options.BootFileURL(); bootURL != tt.want {
+				t.Fatalf("option 59=%q, want %q", bootURL, tt.want)
 			}
 		})
 	}

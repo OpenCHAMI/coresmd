@@ -53,3 +53,38 @@ func TestServeIPXEBootloader_Table(t *testing.T) {
 		})
 	}
 }
+
+func TestServeIPXEBootloaderWithOverride(t *testing.T) {
+	req := &dhcpv4.DHCPv4{ClientHWAddr: net.HardwareAddr{0, 1, 2, 3, 4, 5}, Options: dhcpv4.Options{}}
+	resp := &dhcpv4.DHCPv4{Options: dhcpv4.Options{}}
+
+	got, handled := ServeIPXEBootloaderWithOverride(nil, req, resp, "snponly-x86_64.efi")
+	if !handled {
+		t.Fatal("ServeIPXEBootloaderWithOverride() did not handle request")
+	}
+	if bootfile := string(got.Options.Get(dhcpv4.OptionBootfileName)); bootfile != "snponly-x86_64.efi" {
+		t.Fatalf("bootfile=%q, want %q", bootfile, "snponly-x86_64.efi")
+	}
+}
+
+func TestIsBootloaderFilename(t *testing.T) {
+	for _, tt := range []struct {
+		name  string
+		value string
+		want  bool
+	}{
+		{"published binary", "ipxe-x86_64.efi", true},
+		{"snp binary", "snponly-x86_64.efi", true},
+		{"empty", "", false},
+		{"current directory", ".", false},
+		{"parent directory", "..", false},
+		{"path", "ipxe/ipxe-x86_64.efi", false},
+		{"windows path", `ipxe\\ipxe-x86_64.efi`, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := IsBootloaderFilename(tt.value); got != tt.want {
+				t.Fatalf("IsBootloaderFilename(%q)=%v, want %v", tt.value, got, tt.want)
+			}
+		})
+	}
+}

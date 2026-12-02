@@ -122,6 +122,70 @@ func TestParseRule_Table(t *testing.T) {
 	}
 }
 
+func TestParseRule_IPXEBootloader(t *testing.T) {
+	tests := []struct {
+		name       string
+		input      string
+		want       string
+		wantSet    bool
+		wantErr    bool
+		wantString string
+	}{
+		{"filename", "type:Node,ipxe_bootloader:snponly-x86_64.efi", "snponly-x86_64.efi", true, false, "ipxe_bootloader:snponly-x86_64.efi"},
+		{"none", "type:Node,ipxe_bootloader:none", "", true, false, "ipxe_bootloader:none"},
+		{"path rejected", "type:Node,ipxe_bootloader:ipxe/snponly-x86_64.efi", "", false, true, ""},
+		{"empty rejected", "type:Node,ipxe_bootloader:", "", false, true, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r, err := ParseRule(tt.input)
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("ParseRule() err=%v, wantErr=%v", err, tt.wantErr)
+			}
+			if tt.wantErr {
+				return
+			}
+			if r.Action.IPXEBootloader != tt.want || r.Action.IPXEBootloaderSet != tt.wantSet {
+				t.Fatalf("action=%+v, want bootloader=%q set=%v", r.Action, tt.want, tt.wantSet)
+			}
+			if !strings.Contains(r.String(), tt.wantString) {
+				t.Fatalf("Rule.String()=%q, want %q", r.String(), tt.wantString)
+			}
+		})
+	}
+}
+
+func TestIPXEBootloaderOverride(t *testing.T) {
+	ii := iface.IfaceInfo{Type: "Node"}
+	parseRule := func(t *testing.T, input string) Rule {
+		t.Helper()
+		r, err := ParseRule(input)
+		if err != nil {
+			t.Fatalf("ParseRule(%q): %v", input, err)
+		}
+		return r
+	}
+	for _, tt := range []struct {
+		name    string
+		rules   []Rule
+		want    string
+		wantSet bool
+	}{
+		{"no matching rule", []Rule{parseRule(t, "type:NodeBMC,ipxe_bootloader:snponly-x86_64.efi")}, "", false},
+		{"matching filename", []Rule{parseRule(t, "type:Node,ipxe_bootloader:snponly-x86_64.efi")}, "snponly-x86_64.efi", true},
+		{"matching none", []Rule{parseRule(t, "type:Node,ipxe_bootloader:none")}, "", true},
+		{"last continued match wins", []Rule{parseRule(t, "type:Node,ipxe_bootloader:snponly-x86_64.efi,continue:true"), parseRule(t, "type:Node,ipxe_bootloader:ipxe-i386.efi")}, "ipxe-i386.efi", true},
+		{"non continued match stops", []Rule{parseRule(t, "type:Node,ipxe_bootloader:snponly-x86_64.efi"), parseRule(t, "type:Node,ipxe_bootloader:ipxe-i386.efi")}, "snponly-x86_64.efi", true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			got, set := IPXEBootloaderOverride(ii, tt.rules)
+			if got != tt.want || set != tt.wantSet {
+				t.Fatalf("IPXEBootloaderOverride()=(%q, %v), want (%q, %v)", got, set, tt.want, tt.wantSet)
+			}
+		})
+	}
+}
+
 func TestRuleMatchIface_Combinations(t *testing.T) {
 	iiNode := iface.IfaceInfo{CompID: "x1000s0c0b0n0", CompNID: 7, Type: "Node", MAC: "aa", IPList: []net.IP{net.ParseIP("172.16.0.10")}}
 	iiBMC := iface.IfaceInfo{CompID: "x1000s0c0b0n0", Type: "NodeBMC", MAC: "bb", IPList: []net.IP{net.ParseIP("172.16.10.10")}}
