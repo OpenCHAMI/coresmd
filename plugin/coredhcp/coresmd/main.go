@@ -404,7 +404,7 @@ func (c *Config) validate() (warns []string, errs []error) {
 	if c.ipxeURI == nil {
 		errs = append(errs, fmt.Errorf("ipxe_uri is required"))
 	}
-	if c.ipxeBootloader != "" && !isBootloaderFilename(c.ipxeBootloader) {
+	if c.ipxeBootloader != "" && !ipxe.IsBootloaderFilename(c.ipxeBootloader) {
 		errs = append(errs, fmt.Errorf("ipxe_bootloader must be a filename without path separators"))
 	}
 	if c.caCert == "" {
@@ -454,10 +454,6 @@ func (c *Config) validate() (warns []string, errs []error) {
 		}
 	}
 	return
-}
-
-func isBootloaderFilename(name string) bool {
-	return name != "" && name != "." && name != ".." && !strings.ContainsAny(name, `/\\`)
 }
 
 // validateTFTPURI validates the optional DHCPv6 firmware bootstrap URI.
@@ -564,7 +560,11 @@ func Handler4(req, resp *dhcpv4.DHCPv4) (*dhcpv4.DHCPv4, bool) {
 		return resp, true
 	} else if !slices.Contains(classes, "iPXE") {
 		// BOOT STAGE 1: Send iPXE bootloader over TFTP
-		resp, _ = ipxe.ServeIPXEBootloaderWithOverride(log, req, resp, globalConfig.ipxeBootloader)
+		bootloader := globalConfig.ipxeBootloader
+		if ruleBootloader, set := rule.IPXEBootloaderOverride(ifaceInfo, globalConfig.rules); set {
+			bootloader = ruleBootloader
+		}
+		resp, _ = ipxe.ServeIPXEBootloaderWithOverride(log, req, resp, bootloader)
 	} else {
 		// BOOT STAGE 2: Send URL to boot script
 		resp.Options.Update(dhcpv4.OptBootFileName(bootScriptURIForMAC(globalConfig.ipxeURI, hwAddr)))
@@ -680,8 +680,12 @@ func Handler6(req, resp dhcpv6.DHCPv6) (dhcpv6.DHCPv6, bool) {
 			msg.UpdateOption(dhcpv6.OptBootFileURL(bootScriptURIForMAC(globalConfig.ipxeURI, macStr)))
 		} else if globalConfig.tftpURI != nil {
 			// BOOT STAGE 1: Send the architecture-specific iPXE bootloader.
-			if globalConfig.ipxeBootloader != "" {
-				msg.UpdateOption(dhcpv6.OptBootFileURL(tftpBootloaderURI(globalConfig.tftpURI, globalConfig.ipxeBootloader)))
+			bootloader := globalConfig.ipxeBootloader
+			if ruleBootloader, set := rule.IPXEBootloaderOverride(ifaceInfo, globalConfig.rules); set {
+				bootloader = ruleBootloader
+			}
+			if bootloader != "" {
+				msg.UpdateOption(dhcpv6.OptBootFileURL(tftpBootloaderURI(globalConfig.tftpURI, bootloader)))
 			} else {
 				for _, arch := range reqMsg.Options.ArchTypes() {
 					if bootloader, ok := ipxe.BootloaderForArch(arch); ok {

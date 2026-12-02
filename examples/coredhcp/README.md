@@ -89,6 +89,10 @@ The **coresmd** plugin supports both DHCPv4 (via `server4`) and DHCPv6 (via `ser
   `tftp_dir` (for example, `snponly-x86_64.efi`) to override architecture-based
   firmware bootstrap selection. The override applies to DHCPv4 and DHCPv6
   firmware clients, but not to the iPXE boot-script stage.
+- **Per-device bootloaders**: Add `ipxe_bootloader:FILENAME` to a matching
+  `rule` to override the global bootloader for firmware clients only. Use
+  `ipxe_bootloader:none` to restore architecture-based selection for a rule
+  when a global override is configured.
 - **Lease Times**: DHCPv6 uses IANA (Identity Association for Non-temporary Addresses) with T1 and T2 timers calculated from the configured lease time.
 
 ### Example DHCPv6 Configuration
@@ -104,7 +108,7 @@ plugins:
   - coresmd: |
       svc_base_uri=https://smd.openchami.cluster
       ipxe_uri=http://[fd00:100::254]:8081/bootscript
-      # ipxe_bootloader=snponly-x86_64.efi
+      /* ipxe_bootloader=snponly-x86_64.efi */
       tftp_uri=tftp://[fd00:100::254]:69
       ca_cert=/root_ca/root_ca.crt
       cache_valid=30s
@@ -112,6 +116,7 @@ plugins:
       node_pattern=nid{04d}
       bmc_pattern=bmc{04d}
       domain=openchami.cluster
+      /* rule=type:Node,ipxe_bootloader:snponly-x86_64.efi */
 ```
 
 See [coredhcp.yaml](coredhcp.yaml) for a complete example showing both DHCPv4 and DHCPv6 configurations.

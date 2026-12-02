@@ -64,12 +64,14 @@ server6:
         ipxe_uri=http://[fd00::1]:8081/bootscript
         /* OPTIONAL: override architecture selection with a TFTP-root filename */
         /* ipxe_bootloader=snponly-x86_64.efi */
-        # Needed only to bootstrap firmware into iPXE. Use a reachable IPv6 TFTP URI.
+        /* Needed only to bootstrap firmware into iPXE. Use a reachable IPv6 TFTP URI. */
         tftp_uri=tftp://[fd00::1]:69
         cache_valid=30s
         lease_time=24h
         /* Rules (see examples/coredhcp/hostnames.md) */
         rule=type:Node,hostname:nid{04d}
         rule=type:HSNSwitch,hostname:{id}
+        /* OPTIONAL: Use SNP-only iPXE for matching firmware clients */
+        /* rule=type:Node,ipxe_bootloader:snponly-x86_64.efi */
         /* OPTIONAL: override built-in fallback hostname (default is unknown-{04d}) */
         rule=hostname:unknown-{04d}

@@ -32,6 +32,7 @@ match filters.
       - [`id_set:EXPR`](#id_setexpr)
     - [Action Keys](#action-keys)
       - [`hostname:PATTERN`](#hostnamepattern)
+      - [`ipxe_bootloader:FILENAME|none`](#ipxe_bootloaderfilenamenone)
       - [`routers:IP[|IP...]`](#routersipip)
       - [`netmask:MASK`](#netmaskmask)
       - [`cidr:BITS`](#cidrbits)
@@ -233,7 +234,7 @@ Mutually exclusive with `id`.
 ### Action Keys
 
 Rules may apply one or more actions when matched. At least one action must be
-specified (`hostname`, `routers`, `netmask`, `cidr`, or `ignore`). If no match keys are
+specified (`hostname`, `ipxe_bootloader`, `routers`, `netmask`, `cidr`, or `ignore`). If no match keys are
 specified, the action(s) will apply to all incoming DHCP requests.
 
 #### `hostname:PATTERN`
@@ -242,6 +243,25 @@ Hostname to apply. This value supports the same pattern specifiers as the
 legacy `pattern` key. See [Pattern Syntax](#pattern-syntax) above.
 
 **Default:** omitted (no hostname set by this rule)
+
+#### `ipxe_bootloader:FILENAME|none`
+
+Select the TFTP-root iPXE filename for matching firmware clients. The filename
+must not contain path separators. This action applies only to firmware bootstrap
+in DHCPv4 and DHCPv6, not to iPXE clients receiving the boot-script URL.
+
+This action overrides the global `ipxe_bootloader` setting. Use `none` to
+explicitly ignore the global setting and return to architecture-based selection.
+When continued rules also set this action, the last matching rule wins.
+
+For example, serve the SNP-only binary to nodes while retaining the global
+setting for other components:
+
+```text
+rule=type:Node,ipxe_bootloader:snponly-x86_64.efi
+```
+
+**Default:** omitted (use global `ipxe_bootloader`, if set)
 
 #### `routers:IP[|IP...]`
 
