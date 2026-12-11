@@ -19,6 +19,7 @@ import (
 	"github.com/sirupsen/logrus"
 
 	"github.com/openchami/coresmd/internal/iface"
+	"github.com/openchami/coresmd/internal/ipxe"
 	"github.com/openchami/coresmd/internal/parse"
 )
 
@@ -33,6 +34,7 @@ var AllowedKeys = []string{
 	"id",
 	"id_set",
 	"ignore",
+	"ipxe_bootloader",
 	"log",
 	"name",
 	"netmask",
@@ -179,13 +181,15 @@ func (m Match) String() string {
 
 // Action represents an action to take upon a rule matching
 type Action struct {
-	Hostname     string     // hostname pattern to apply
-	Domain       string     // rule-specific domain to use when generating the FQDN
-	DomainAppend string     // controls when/how to append domain to hostname (rule vs. global vs. both)
-	Netmask      net.IPMask // rule-specific network mask for IPv4
-	Routers      []net.IP   // router IPs for selected component(s)
-	Continue     bool       // whether to continue parsing subsequent rules if this matches
-	Ignore       bool       // if true, drop DHCP request without responding (takes precedence over all other actions)
+	Hostname          string     // hostname pattern to apply
+	Domain            string     // rule-specific domain to use when generating the FQDN
+	DomainAppend      string     // controls when/how to append domain to hostname (rule vs. global vs. both)
+	IPXEBootloader    string     // firmware-stage iPXE bootloader filename; empty selects architecture default
+	IPXEBootloaderSet bool       // distinguishes ipxe_bootloader:none from an omitted action
+	Netmask           net.IPMask // rule-specific network mask for IPv4
+	Routers           []net.IP   // router IPs for selected component(s)
+	Continue          bool       // whether to continue parsing subsequent rules if this matches
+	Ignore            bool       // if true, drop DHCP request without responding (takes precedence over all other actions)
 }
 
 func (a Action) String() string {
@@ -203,6 +207,13 @@ func (a Action) String() string {
 
 	if da := strings.TrimSpace(a.DomainAppend); da != "" {
 		actionStr += fmt.Sprintf(",domain_append:%s", da)
+	}
+	if a.IPXEBootloaderSet {
+		bootloader := a.IPXEBootloader
+		if bootloader == "" {
+			bootloader = "none"
+		}
+		actionStr += fmt.Sprintf(",ipxe_bootloader:%s", bootloader)
 	}
 	actionStr += fmt.Sprintf(",continue:%v", a.Continue)
 	actionStr += fmt.Sprintf(",ignore:%v", a.Ignore)
@@ -274,6 +285,18 @@ func ParseRule(rule string) (Rule, error) {
 	// hostname (action)
 	if hn, ok := comps["hostname"]; ok && hn != "" {
 		a.Hostname = hn
+	}
+
+	// iPXE bootloader override (optional). A value of none explicitly restores
+	// architecture-based selection instead of inheriting the global override.
+	if bootloader, ok := comps["ipxe_bootloader"]; ok {
+		a.IPXEBootloaderSet = true
+		if bootloader != "none" {
+			if !ipxe.IsBootloaderFilename(bootloader) {
+				return Rule{}, NewErrInvalidValue("ipxe_bootloader", bootloader, "filename without path separators or 'none'")
+			}
+			a.IPXEBootloader = bootloader
+		}
 	}
 
 	// router (action)
@@ -448,9 +471,10 @@ func ParseRule(rule string) (Rule, error) {
 	// The ignore action is also valid as a standalone action.
 	if strings.TrimSpace(a.Hostname) == "" &&
 		len(a.Routers) == 0 &&
-		!a.Ignore {
+		!a.Ignore &&
+		!a.IPXEBootloaderSet {
 		if ones, size := a.Netmask.Size(); ones == 0 || size == 0 {
-			return Rule{}, NewErrRequiredKeys("hostname", "routers", "netmask", "ignore")
+			return Rule{}, NewErrRequiredKeys("hostname", "routers", "netmask", "ignore", "ipxe_bootloader")
 		}
 	}
 
@@ -485,6 +509,30 @@ func ParseRule(rule string) (Rule, error) {
 	}
 
 	return r, nil
+}
+
+// IPXEBootloaderOverride returns the firmware-stage override selected by the
+// matching rules. The boolean distinguishes an omitted action from an explicit
+// ipxe_bootloader:none action. Continued rules use last-match-wins semantics.
+func IPXEBootloaderOverride(ii iface.IfaceInfo, rules []Rule) (string, bool) {
+	var (
+		bootloader string
+		set        bool
+	)
+	for _, rule := range rules {
+		matches, cont := rule.MatchIface(ii)
+		if !matches {
+			continue
+		}
+		if rule.Action.IPXEBootloaderSet {
+			bootloader = rule.Action.IPXEBootloader
+			set = true
+		}
+		if !cont {
+			break
+		}
+	}
+	return bootloader, set
 }
 
 // normalizeDomainAppend validates and normalizes the domain_append value.

@@ -80,7 +80,19 @@ The **coresmd** plugin supports both DHCPv4 (via `server4`) and DHCPv6 (via `ser
 
 - **IPv6 Address Assignment**: The plugin will automatically select IPv6 addresses from the `IPAddresses` field in SMD's EthernetInterfaces. If both IPv4 and IPv6 addresses are present, DHCPv4 will use IPv4 addresses and DHCPv6 will use IPv6 addresses.
 - **FQDN Support**: DHCPv6 uses the FQDN option to set hostnames, following RFC 4704.
-- **Boot Configuration**: DHCPv6 supports boot file URL options for network booting with iPXE.
+- **Boot Configuration**: `tftp_uri` is optional. Configure an absolute reachable
+  TFTP URI such as `tftp://[fd00:100::254]:69` when DHCPv6 firmware must load
+  iPXE. CoreSMD returns the matching architecture-specific binary in option 59.
+  Without `tftp_uri`, an already-running iPXE client still receives its per-node
+  `ipxe_uri` boot-script URL, while firmware receives no bootstrap URL.
+- **Troubleshooting firmware**: Set optional `ipxe_bootloader` to a filename in
+  `tftp_dir` (for example, `snponly-x86_64.efi`) to override architecture-based
+  firmware bootstrap selection. The override applies to DHCPv4 and DHCPv6
+  firmware clients, but not to the iPXE boot-script stage.
+- **Per-device bootloaders**: Add `ipxe_bootloader:FILENAME` to a matching
+  `rule` to override the global bootloader for firmware clients only. Use
+  `ipxe_bootloader:none` to restore architecture-based selection for a rule
+  when a global override is configured.
 - **Lease Times**: DHCPv6 uses IANA (Identity Association for Non-temporary Addresses) with T1 and T2 timers calculated from the configured lease time.
 
 ### Example DHCPv6 Configuration
@@ -96,12 +108,15 @@ plugins:
   - coresmd: |
       svc_base_uri=https://smd.openchami.cluster
       ipxe_uri=http://[fd00:100::254]:8081/bootscript
+      /* ipxe_bootloader=snponly-x86_64.efi */
+      tftp_uri=tftp://[fd00:100::254]:69
       ca_cert=/root_ca/root_ca.crt
       cache_valid=30s
       lease_time=1h
       node_pattern=nid{04d}
       bmc_pattern=bmc{04d}
       domain=openchami.cluster
+      /* rule=type:Node,ipxe_bootloader:snponly-x86_64.efi */
 ```
 
 See [coredhcp.yaml](coredhcp.yaml) for a complete example showing both DHCPv4 and DHCPv6 configurations.
@@ -139,7 +154,7 @@ universal DHCP flag identifying every ZTP-capable device.
 Repeat the mapping for other client classes. If several classes match, the
 first mapping in configuration order wins. Duplicate configured classes are
 rejected. The class must be 1-255 printable ASCII bytes without whitespace or
-commas; the URL must be absolute and include a host. Commas and equals signs
+commas. The URL must be absolute and include a host. Commas and equals signs
 inside the URL are preserved. The configured URL is sent unchanged, without
 the MAC query parameter added to iPXE boot scripts.
 
@@ -148,12 +163,12 @@ hostname, router, netmask and ignore rules run before boot selection. Both
 OFFER and ACK responses include the selected URL. A matching ZTP response
 removes any earlier option 66 to prevent clients from combining a TFTP server
 name with the complete URL. Unrecognized MAC addresses still pass to later
-plugins; this mapping does not allocate fallback addresses.
+plugins. This mapping does not allocate fallback addresses.
 
 Option 77 is supplied by the client and is a selector, not authentication.
 Configure access to provisioning content separately and use URLs without
 credentials because the URL is sent in DHCP. This feature applies to
-DHCPv4 only; DHCPv6 boot selection is unchanged.
+DHCPv4 only. DHCPv6 boot selection is unchanged.
 
 This SMD-backed path does not require a separate `nbp` plugin. The CoreDHCP
 `nbp ... continue` enhancement addresses composition with other allocators

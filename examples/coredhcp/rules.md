@@ -32,6 +32,7 @@ match filters.
       - [`id_set:EXPR`](#id_setexpr)
     - [Action Keys](#action-keys)
       - [`hostname:PATTERN`](#hostnamepattern)
+      - [`ipxe_bootloader:FILENAME|none`](#ipxe_bootloaderfilenamenone)
       - [`routers:IP[|IP...]`](#routersipip)
       - [`netmask:MASK`](#netmaskmask)
       - [`cidr:BITS`](#cidrbits)
@@ -225,7 +226,7 @@ Mutually exclusive with `id_set`.
 
 Match a set of component IDs.
 
-**NOTE:** `id_set` is reserved; rules using it will fail to parse until the
+**NOTE:** `id_set` is reserved. Rules using it will fail to parse until the
 ID-set matcher is implemented.
 
 Mutually exclusive with `id`.
@@ -233,7 +234,7 @@ Mutually exclusive with `id`.
 ### Action Keys
 
 Rules may apply one or more actions when matched. At least one action must be
-specified (`hostname`, `routers`, `netmask`, `cidr`, or `ignore`). If no match keys are
+specified (`hostname`, `ipxe_bootloader`, `routers`, `netmask`, `cidr`, or `ignore`). If no match keys are
 specified, the action(s) will apply to all incoming DHCP requests.
 
 #### `hostname:PATTERN`
@@ -242,6 +243,25 @@ Hostname to apply. This value supports the same pattern specifiers as the
 legacy `pattern` key. See [Pattern Syntax](#pattern-syntax) above.
 
 **Default:** omitted (no hostname set by this rule)
+
+#### `ipxe_bootloader:FILENAME|none`
+
+Select the TFTP-root iPXE filename for matching firmware clients. The filename
+must not contain path separators. This action applies only to firmware bootstrap
+in DHCPv4 and DHCPv6, not to iPXE clients receiving the boot-script URL.
+
+This action overrides the global `ipxe_bootloader` setting. Use `none` to
+explicitly ignore the global setting and return to architecture-based selection.
+When continued rules also set this action, the last matching rule wins.
+
+For example, serve the SNP-only binary to nodes while retaining the global
+setting for other components:
+
+```text
+rule=type:Node,ipxe_bootloader:snponly-x86_64.efi
+```
+
+**Default:** omitted (use global `ipxe_bootloader`, if set)
 
 #### `routers:IP[|IP...]`
 
@@ -503,7 +523,7 @@ Use the `routers:` action to set per-node default gateways. This applies to DHCP
     rule=type:Node,subnet:172.16.1.0/24,hostname:nid{04d},routers:172.16.1.1|172.16.1.2
 ```
 
-The hostname is still assigned from the hostname pattern; the `routers` list is written
+The hostname is still assigned from the hostname pattern. The `routers` list is written
 to DHCP option 3 for matching DHCPv4 clients.
 
 | IP (assigned) | Type | NID | Hostname | Routers (option 3) |
@@ -577,7 +597,7 @@ Use `domain_append:none` to suppress suffixing.
     rule=name:mgmt,type:Node,subnet:172.16.0.0/24,hostname:nid{04d},domain:mgmt.local
 ```
 
-Two rules match nodes in `172.16.0.0/24`. The first sets the baseline hostname;
+Two rules match nodes in `172.16.0.0/24`. The first sets the baseline hostname.
 the second overrides the domain for that subnet.
 
 | IP (assigned) | Type | NID | Hostname |
@@ -651,7 +671,7 @@ In this configuration:
 - `type:` is optional, but if present must include at least one type.
 - Only the first assigned IP is used for subnet matching.
 - `domain_append:none` suppresses all domain suffixing.
-- `id_set` is reserved; rules using it will fail to parse until implemented.
+- `id_set` is reserved. Rules using it will fail to parse until implemented.
 
 If you do not want the built-in fallback (`unknown-{04d}`) to apply, provide a
 final "catch-all" rule that matches your desired behavior, e.g.:

@@ -34,25 +34,29 @@ import (
 
 type Config struct {
 	// Parsed from configuration file
-	svcBaseURI    *url.URL              // svc_base_uri
-	ipxeURI       *url.URL              // ipxe_uri
-	ztpBoots      []ztpBoot             // ordered ztp_user_class mappings (DHCPv4)
-	caCert        string                // ca_cert
-	cacheValid    *time.Duration        // cache_valid
-	leaseTime     *time.Duration        // lease_time
-	singlePort    bool                  // single_port
-	tftpDir       string                // tftp_dir
-	tftpPort      int                   // tftp_port
-	domain        string                // domain
-	ruleLog       string                // rule_log
-	rules         []rule.Rule           // rule
-	subnetContext *subnet.SubnetContext // auto-built from rule subnet: match keys
+	svcBaseURI     *url.URL              // svc_base_uri
+	ipxeURI        *url.URL              // ipxe_uri
+	ipxeBootloader string                // ipxe_bootloader
+	tftpURI        *url.URL              // tftp_uri
+	ztpBoots       []ztpBoot             // ordered ztp_user_class mappings (DHCPv4)
+	caCert         string                // ca_cert
+	cacheValid     *time.Duration        // cache_valid
+	leaseTime      *time.Duration        // lease_time
+	singlePort     bool                  // single_port
+	tftpDir        string                // tftp_dir
+	tftpPort       int                   // tftp_port
+	domain         string                // domain
+	ruleLog        string                // rule_log
+	rules          []rule.Rule           // rule
+	subnetContext  *subnet.SubnetContext // auto-built from rule subnet: match keys
 }
 
 func (c Config) String() string {
-	cfgStr := fmt.Sprintf("svc_base_uri=%s ipxe_uri=%s ca_cert=%s cache_valid=%s lease_time=%s single_port=%v tftp_dir=%s tftp_port=%d domain=%s rule_log=%s",
+	cfgStr := fmt.Sprintf("svc_base_uri=%s ipxe_uri=%s ipxe_bootloader=%s tftp_uri=%s ca_cert=%s cache_valid=%s lease_time=%s single_port=%v tftp_dir=%s tftp_port=%d domain=%s rule_log=%s",
 		c.svcBaseURI,
 		c.ipxeURI,
+		c.ipxeBootloader,
+		c.tftpURI,
 		c.caCert,
 		c.cacheValid,
 		c.leaseTime,
@@ -106,6 +110,7 @@ func setup6(args ...string) (handler.Handler6, error) {
 
 	// Validate parsed config
 	warns, errs := cfg.validate()
+	errs = append(errs, cfg.validateTFTPURI()...)
 	for _, warning := range warns {
 		log.Warn(warning)
 	}
@@ -263,6 +268,15 @@ func parseConfig(argv ...string) (cfg Config, errs []error) {
 			if err := cfg.addZTPMapping(opt[1]); err != nil {
 				errs = append(errs, fmt.Errorf("non-comment arg %d: invalid ztp_user_class: %w", idx, err))
 			}
+		case "ipxe_bootloader":
+			cfg.ipxeBootloader = strings.Trim(opt[1], `"'`)
+		case "tftp_uri":
+			if tftpURI, err := url.Parse(opt[1]); err != nil {
+				errs = append(errs, fmt.Errorf("non-comment arg %d: %s: invalid URI '%s' (skipping): %w", idx, opt[0], opt[1], err))
+				continue
+			} else {
+				cfg.tftpURI = tftpURI
+			}
 		case "ca_cert":
 			// Simply set if nonempty when trimmed. Checking happens later.
 			caCertPath := strings.Trim(opt[1], `"'`)
@@ -390,6 +404,9 @@ func (c *Config) validate() (warns []string, errs []error) {
 	if c.ipxeURI == nil {
 		errs = append(errs, fmt.Errorf("ipxe_uri is required"))
 	}
+	if c.ipxeBootloader != "" && !ipxe.IsBootloaderFilename(c.ipxeBootloader) {
+		errs = append(errs, fmt.Errorf("ipxe_bootloader must be a filename without path separators"))
+	}
 	if c.caCert == "" {
 		warns = append(warns, "ca_cert unset, TLS certificates will not be validated")
 	}
@@ -439,12 +456,30 @@ func (c *Config) validate() (warns []string, errs []error) {
 	return
 }
 
+// validateTFTPURI validates the optional DHCPv6 firmware bootstrap URI.
+func (c Config) validateTFTPURI() (errs []error) {
+	if c.tftpURI == nil {
+		return errs
+	}
+	if c.tftpURI.Scheme != "tftp" || c.tftpURI.Host == "" {
+		return append(errs, fmt.Errorf("tftp_uri must be an absolute tftp URI with a host"))
+	}
+	if c.tftpURI.RawQuery != "" || c.tftpURI.Fragment != "" {
+		return append(errs, fmt.Errorf("tftp_uri must not include a query or fragment"))
+	}
+	return errs
+}
+
 // bootscriptURI returns a string of the passed URI (presumed to be the iPXE
 // URI) concatenated with a mac= query parameter with the passed MAC address.
 func bootScriptURIForMAC(base *url.URL, mac string) string {
 	scriptURI := *base
 	scriptURI.RawQuery = fmt.Sprintf("mac=%s", mac)
 	return scriptURI.String()
+}
+
+func tftpBootloaderURI(base *url.URL, bootloader string) string {
+	return base.JoinPath(bootloader).String()
 }
 
 func Handler4(req, resp *dhcpv4.DHCPv4) (*dhcpv4.DHCPv4, bool) {
@@ -525,7 +560,11 @@ func Handler4(req, resp *dhcpv4.DHCPv4) (*dhcpv4.DHCPv4, bool) {
 		return resp, true
 	} else if !slices.Contains(classes, "iPXE") {
 		// BOOT STAGE 1: Send iPXE bootloader over TFTP
-		resp, _ = ipxe.ServeIPXEBootloader(log, req, resp)
+		bootloader := globalConfig.ipxeBootloader
+		if ruleBootloader, set := rule.IPXEBootloaderOverride(ifaceInfo, globalConfig.rules); set {
+			bootloader = ruleBootloader
+		}
+		resp, _ = ipxe.ServeIPXEBootloaderWithOverride(log, req, resp, bootloader)
 	} else {
 		// BOOT STAGE 2: Send URL to boot script
 		resp.Options.Update(dhcpv4.OptBootFileName(bootScriptURIForMAC(globalConfig.ipxeURI, hwAddr)))
@@ -624,32 +663,39 @@ func Handler6(req, resp dhcpv6.DHCPv6) (dhcpv6.DHCPv6, bool) {
 		"lease_duration":    globalConfig.leaseTime,
 	}).Info("DHCPv6 assignment")
 
-	// STEP 2: Send boot config for iPXE
+	// STEP 2: Send boot config for iPXE.
 	if reqMsg, ok := req.(*dhcpv6.Message); ok {
-		if uc := reqMsg.GetOneOption(dhcpv6.OptionUserClass); uc != nil {
-			if userClass, ok := uc.(*dhcpv6.OptUserClass); ok {
-				// Check if this is iPXE
-				isPXE := false
-				for _, data := range userClass.UserClasses {
-					if string(data) == "iPXE" {
-						isPXE = true
+		isIPXE := false
+		if userClass, ok := reqMsg.GetOneOption(dhcpv6.OptionUserClass).(*dhcpv6.OptUserClass); ok {
+			for _, data := range userClass.UserClasses {
+				if string(data) == "iPXE" {
+					isIPXE = true
+					break
+				}
+			}
+		}
+
+		if isIPXE {
+			// BOOT STAGE 2: Send URL to boot script.
+			msg.UpdateOption(dhcpv6.OptBootFileURL(bootScriptURIForMAC(globalConfig.ipxeURI, macStr)))
+		} else if globalConfig.tftpURI != nil {
+			// BOOT STAGE 1: Send the architecture-specific iPXE bootloader.
+			bootloader := globalConfig.ipxeBootloader
+			if ruleBootloader, set := rule.IPXEBootloaderOverride(ifaceInfo, globalConfig.rules); set {
+				bootloader = ruleBootloader
+			}
+			if bootloader != "" {
+				msg.UpdateOption(dhcpv6.OptBootFileURL(tftpBootloaderURI(globalConfig.tftpURI, bootloader)))
+			} else {
+				for _, arch := range reqMsg.Options.ArchTypes() {
+					if bootloader, ok := ipxe.BootloaderForArch(arch); ok {
+						msg.UpdateOption(dhcpv6.OptBootFileURL(tftpBootloaderURI(globalConfig.tftpURI, bootloader)))
 						break
 					}
 				}
-
-				if isPXE {
-					// BOOT STAGE 2: Send URL to boot script
-					msg.UpdateOption(dhcpv6.OptBootFileURL(bootScriptURIForMAC(globalConfig.ipxeURI, macStr)))
-				} else {
-					// BOOT STAGE 1: Send iPXE bootloader URL
-					// For DHCPv6, we need to provide the bootfile URL
-					// Get server ID from response message
-					if serverID := msg.GetOneOption(dhcpv6.OptionServerID); serverID != nil {
-						tftpURL := fmt.Sprintf("tftp://[%s]:%d/ipxe.efi", serverID, globalConfig.tftpPort)
-						msg.UpdateOption(dhcpv6.OptBootFileURL(tftpURL))
-					}
-				}
 			}
+		} else {
+			log.Debug("tftp_uri is unset, omitting DHCPv6 firmware bootstrap URL")
 		}
 	}
 
