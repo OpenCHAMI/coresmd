@@ -187,6 +187,13 @@ server4:
     #   communication instead of using random high ports. This mode can be
     #   helpful for restrictive firewall environments or NAT configurations.
     #
+    # drop_unknown (OPTIONAL, boolean, default=false)
+    #   What to do with a request from a MAC address that has no address in SMD.
+    #   By default, CoreSMD passes it to the next plugin, such as bootloop. If no
+    #   later plugin assigns an address, CoreDHCP still replies, and offers the
+    #   client 0.0.0.0. Set this to true to send no reply instead. Leave it false
+    #   if a later plugin serves unknown devices, as they would never reach it.
+    #
     # tftp_dir (OPTIONAL, string, default=/tftpboot)
     #   The filesystem path to the TFTP server root directory. If omitted, the
     #   default value will be used.
@@ -215,6 +222,8 @@ server4:
         tftp_port=69
         /* OPTIONAL: domain to append to hostnames */
         domain=openchami.cluster
+        /* OPTIONAL: don't reply to unknown MACs (default false); don't use with bootloop */
+        /* drop_unknown=true */
         /* OPTIONAL: hostname rules (see examples/coredhcp/hostnames.md) */
         rule_log=info
         rule=type:Node,hostname:nid{04d}
@@ -319,7 +328,7 @@ server4:
         lease_file=/tmp/coredhcp.db
         /* OPTIONAL: path to custom iPXE script to serve for DHCP requests (default is default script) */
         script_path=default
-        /* OPTIONAL: lease duration (default 5m)
+        /* OPTIONAL: lease duration (default 5m) */
         lease_time=5m
         /* IPv4 address starting the range, inclusive */
         ipv4_start=172.16.0.156
@@ -383,7 +392,7 @@ server6:
     # All configuration keys from DHCPv4 apply:
     # - svc_base_uri, ipxe_uri, ca_cert
     # - cache_valid, lease_time
-    # - single_port, tftp_dir, tftp_port
+    # - single_port, tftp_dir, tftp_port, drop_unknown
     # - domain, rule_log, rule
     - coresmd: |
         svc_base_uri=https://foobar.openchami.cluster
