@@ -46,11 +46,12 @@ type Config struct {
 	domain        string                // domain
 	ruleLog       string                // rule_log
 	rules         []rule.Rule           // rule
+	dropUnknown   bool                  // drop_unknown
 	subnetContext *subnet.SubnetContext // auto-built from rule subnet: match keys
 }
 
 func (c Config) String() string {
-	cfgStr := fmt.Sprintf("svc_base_uri=%s ipxe_uri=%s ca_cert=%s cache_valid=%s lease_time=%s single_port=%v tftp_dir=%s tftp_port=%d domain=%s rule_log=%s",
+	cfgStr := fmt.Sprintf("svc_base_uri=%s ipxe_uri=%s ca_cert=%s cache_valid=%s lease_time=%s single_port=%v tftp_dir=%s tftp_port=%d domain=%s rule_log=%s drop_unknown=%v",
 		c.svcBaseURI,
 		c.ipxeURI,
 		c.caCert,
@@ -61,6 +62,7 @@ func (c Config) String() string {
 		c.tftpPort,
 		c.domain,
 		c.ruleLog,
+		c.dropUnknown,
 	)
 	for _, rule := range c.rules {
 		cfgStr += fmt.Sprintf(" rule=%s", rule)
@@ -290,6 +292,13 @@ func parseConfig(argv ...string) (cfg Config, errs []error) {
 			} else {
 				cfg.singlePort = singlePort
 			}
+		case "drop_unknown":
+			if dropUnknown, err := strconv.ParseBool(opt[1]); err != nil {
+				errs = append(errs, fmt.Errorf("non-comment arg %d: %s: invalid value '%s' (defaulting to false): %w", idx, opt[0], opt[1], err))
+				continue
+			} else {
+				cfg.dropUnknown = dropUnknown
+			}
 		case "tftp_dir":
 			tftpDir := strings.Trim(opt[1], `'"`)
 			if tftpDir != "" {
@@ -447,6 +456,16 @@ func bootScriptURIForMAC(base *url.URL, mac string) string {
 	return scriptURI.String()
 }
 
+// unknown4 is the result of Handler4 for a client that has no address in SMD. By
+// default the next plugin gets to answer it. If there is none, CoreDHCP sends
+// resp as it is, which offers the client 0.0.0.0, so drop_unknown sends nothing.
+func unknown4(resp *dhcpv4.DHCPv4) (*dhcpv4.DHCPv4, bool) {
+	if globalConfig.dropUnknown {
+		return nil, true
+	}
+	return resp, false
+}
+
 func Handler4(req, resp *dhcpv4.DHCPv4) (*dhcpv4.DHCPv4, bool) {
 	log.Debugf("HANDLER CALLED ON MESSAGE TYPE: req(%s), resp(%s)", req.MessageType(), resp.MessageType())
 	debug.DebugRequest(log, req)
@@ -466,13 +485,13 @@ func Handler4(req, resp *dhcpv4.DHCPv4) (*dhcpv4.DHCPv4, bool) {
 		ifaceInfo, err = iface.LookupMACWithSubnet(log, hwAddr, giaddr, smdCache, globalConfig.subnetContext)
 		if err != nil {
 			log.Errorf("subnet-aware IP lookup failed for MAC %s (giaddr=%s): %v", hwAddr, giaddr, err)
-			return resp, false
+			return unknown4(resp)
 		}
 	} else {
 		ifaceInfo, err = iface.LookupMAC(log, hwAddr, smdCache)
 		if err != nil {
 			log.Errorf("IP lookup failed: %v", err)
-			return resp, false
+			return unknown4(resp)
 		}
 	}
 
@@ -555,6 +574,9 @@ func Handler6(req, resp dhcpv6.DHCPv6) (dhcpv6.DHCPv6, bool) {
 	ifaceInfo, err := iface.LookupMAC(log, macStr, smdCache)
 	if err != nil {
 		log.Errorf("IP lookup failed: %v", err)
+		if globalConfig.dropUnknown {
+			return nil, true
+		}
 		return resp, false
 	}
 

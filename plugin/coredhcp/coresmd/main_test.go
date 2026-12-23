@@ -23,16 +23,17 @@ func TestConfigString_IncludesKeyFields(t *testing.T) {
 	leaseDur := 5 * time.Minute
 
 	cfg := Config{
-		svcBaseURI: svc,
-		ipxeURI:    ipxe,
-		caCert:     "/etc/ssl/ca.pem",
-		cacheValid: &cacheDur,
-		leaseTime:  &leaseDur,
-		singlePort: true,
-		tftpDir:    "/tftp",
-		tftpPort:   1069,
-		domain:     "example.test",
-		ruleLog:    "debug",
+		svcBaseURI:  svc,
+		ipxeURI:     ipxe,
+		caCert:      "/etc/ssl/ca.pem",
+		cacheValid:  &cacheDur,
+		leaseTime:   &leaseDur,
+		singlePort:  true,
+		tftpDir:     "/tftp",
+		tftpPort:    1069,
+		domain:      "example.test",
+		ruleLog:     "debug",
+		dropUnknown: true,
 	}
 
 	s := cfg.String()
@@ -47,6 +48,7 @@ func TestConfigString_IncludesKeyFields(t *testing.T) {
 		"tftp_port=1069",
 		"domain=example.test",
 		"rule_log=debug",
+		"drop_unknown=true",
 	}
 	for _, sub := range wantSubstrings {
 		if !strings.Contains(s, sub) {
